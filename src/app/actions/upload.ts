@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getSession } from "@/lib/dal";
 import { normalizeExternalUrl } from "@/lib/links";
+import { insertWithOptionalColumns } from "@/lib/optional-columns";
 
 interface PieceData {
   id: string;
@@ -90,9 +91,8 @@ export async function createOutfit(
   const supabase = await createClient();
 
   // Create outfit row (image_url + media_type store the primary media for backward compat)
-  let { data: outfit, error: outfitError } = await supabase
-    .from("outfits")
-    .insert({
+  const { data: outfit, error: outfitError } = await insertWithOptionalColumns(
+    {
       creator_id: user.id,
       title,
       description,
@@ -102,45 +102,10 @@ export async function createOutfit(
       style_tag: styleTag,
       published: true,
       card_style: cardStyle,
-    })
-    .select("id")
-    .single();
-
-  // Fallback: card_style column missing (migration 032 not yet applied)
-  if (outfitError?.message?.includes("card_style")) {
-    console.warn("[createOutfit] card_style column missing — apply supabase/migrations/032_card_style.sql");
-    ({ data: outfit, error: outfitError } = await supabase
-      .from("outfits")
-      .insert({
-        creator_id: user.id,
-        title,
-        description,
-        image_url: primaryMedia.media_url,
-        media_type: primaryMedia.media_type,
-        tags,
-        style_tag: styleTag,
-        published: true,
-      })
-      .select("id")
-      .single());
-  }
-
-  // Fallback: media_type column missing (migration 004 not yet applied)
-  if (outfitError?.message?.includes("media_type")) {
-    console.warn("[createOutfit] media_type column missing — apply supabase/migrations/004_media.sql");
-    ({ data: outfit, error: outfitError } = await supabase
-      .from("outfits")
-      .insert({
-        creator_id: user.id,
-        title,
-        description,
-        image_url: primaryMedia.media_url,
-        tags,
-        published: true,
-      })
-      .select("id")
-      .single());
-  }
+    },
+    { media_type: "004_media.sql", card_style: "032_card_style.sql", style_tag: "034_style_tag.sql" },
+    (row) => supabase.from("outfits").insert(row).select("id").single()
+  );
 
   if (outfitError || !outfit) {
     console.error("[createOutfit] DB insert failed:", outfitError);
@@ -186,7 +151,7 @@ export async function createOutfit(
     .map((p, i) => ({
       outfit_id: outfit.id,
       name: p.name.trim(),
-      brand: p.brand?.trim() || null,
+      brand: p.brand?.trim() || "", // NOT NULL in the database
       category: p.category?.trim() || "Other",
       price: parsePrice(p.price),
       image_url: p.imageUrl?.trim() || null,
@@ -204,7 +169,9 @@ export async function createOutfit(
 
   if (items.length > 0) {
     const results = await Promise.allSettled(
-      items.map((item) => supabase.from("outfit_items").insert(item))
+      items.map((item) =>
+        insertWithOptionalColumns(item, { item_note: "017_item_note.sql" }, (row) => supabase.from("outfit_items").insert(row))
+      )
     );
 
     const failures = results.filter(

@@ -48,7 +48,15 @@ export async function updateOutfit(
     return { error: "Could not update this post. Please try again." };
   }
 
-  await supabase.from("outfit_items").delete().eq("outfit_id", id);
+  // Save the new pieces before removing the old ones, so a failed save can't wipe the breakdown
+  const { data: oldItems, error: oldItemsError } = await supabase
+    .from("outfit_items")
+    .select("id")
+    .eq("outfit_id", id);
+  if (oldItemsError) {
+    console.error("[updateOutfit] read items", oldItemsError);
+    return { error: "Could not update outfit items. Please try again." };
+  }
 
   if (items.length > 0) {
     const { error: itemsError } = await supabase
@@ -57,6 +65,15 @@ export async function updateOutfit(
     if (itemsError) {
       console.error("[updateOutfit] items", itemsError);
       return { error: "Could not update outfit items. Please try again." };
+    }
+  }
+
+  const oldIds = (oldItems ?? []).map((item) => item.id as string);
+  if (oldIds.length > 0) {
+    const { error: deleteError } = await supabase.from("outfit_items").delete().in("id", oldIds);
+    if (deleteError) {
+      console.error("[updateOutfit] remove old items", deleteError);
+      return { error: "Your changes were saved, but the old pieces couldn't be removed. Please check this post." };
     }
   }
 
