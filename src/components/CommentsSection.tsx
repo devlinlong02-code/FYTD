@@ -466,24 +466,27 @@ export default function CommentsSection({
 
   // ── Like ───────────────────────────────────────────────────────────────────
 
-  function handleLike(commentId: string, isLiked: boolean) {
+  async function handleLike(commentId: string, isLiked: boolean) {
     if (!currentUserId) return;
 
-    // Optimistic
-    function updateTree(list: Comment[]): Comment[] {
+    function setLiked(list: Comment[], liked: boolean): Comment[] {
       return list.map((c) => {
         if (c.id === commentId) {
-          return { ...c, isLiked: !isLiked, likes_count: isLiked ? Math.max(0, c.likes_count - 1) : c.likes_count + 1 };
+          return { ...c, isLiked: liked, likes_count: liked ? c.likes_count + 1 : Math.max(0, c.likes_count - 1) };
         }
-        return { ...c, replies: c.replies ? updateTree(c.replies) : [] };
+        return { ...c, replies: c.replies ? setLiked(c.replies, liked) : [] };
       });
     }
-    setComments((prev) => updateTree(prev));
 
-    if (isLiked) {
-      supabase.from("comment_likes").delete().eq("user_id", currentUserId).eq("comment_id", commentId);
-    } else {
-      supabase.from("comment_likes").insert({ user_id: currentUserId, comment_id: commentId });
+    // Optimistic
+    setComments((prev) => setLiked(prev, !isLiked));
+
+    const { error } = isLiked
+      ? await supabase.from("comment_likes").delete().eq("user_id", currentUserId).eq("comment_id", commentId)
+      : await supabase.from("comment_likes").insert({ user_id: currentUserId, comment_id: commentId });
+    if (error) {
+      console.error("[CommentsSection] like failed:", error.message);
+      setComments((prev) => setLiked(prev, isLiked)); // revert optimistic update
     }
   }
 
