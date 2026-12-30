@@ -1,5 +1,7 @@
 "use server";
 
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSession } from "@/lib/dal";
 
@@ -13,11 +15,24 @@ function hasSupabase() {
 
 export async function trackView(outfitId: string) {
   if (!hasSupabase()) return;
+
+  // Server actions that revalidate (saving an outfit, for example) re-render the
+  // open page in the same request. That is not a new view.
+  if ((await headers()).has("next-action")) return;
+
   const user = await getSession();
   const supabase = await createClient();
-  supabase.from("outfit_views").insert({
-    outfit_id: outfitId,
-    user_id: user?.id ?? null,
+
+  // Runs once the response is sent, so counting a view never slows the page.
+  // The session and client are created above because cookies() throws inside after().
+  after(async () => {
+    const { error } = await supabase.from("outfit_views").insert({
+      outfit_id: outfitId,
+      user_id: user?.id ?? null,
+    });
+    if (error) {
+      console.error("[trackView] outfit_views INSERT failed:", error.message);
+    }
   });
 }
 
